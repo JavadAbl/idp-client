@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IdP Test Client</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">LOCAL INTEGRATION LAB · PORT 3001</p>
+      <h1>IdP Test Client</h1>
+      <p>Sign in, inspect your claims, and try the endpoints available to this client.</p>
+      <p id="connection" role="status">Connecting…</p>
+    </header>
+    <div class="grid">
+      <section>
+        <h2>Authentication</h2>
+        <p id="identity">Checking your session…</p>
+        <div class="actions">
+          <form method="post" action="/login"><button class="primary">Sign in with SSO</button></form>
+          <form method="post" action="/login?reauth=1"><button>Force sign-in</button></form>
+          <form method="post" action="/logout"><button id="logout" disabled>Sign out at IdP</button></form>
+          <button data-route="/api/userinfo">UserInfo</button>
+          <button id="refresh" data-route="/api/refresh" data-method="POST" disabled>Refresh tokens</button>
+        </div>
+      </section>
+      <section>
+        <h2>Authorization</h2>
+        <p>Test the protected route with <code id="claim">testclient.demo.read</code> or a granted parent claim.</p>
+        <p id="claims">Sign in to see your grants.</p>
+        <div class="actions">
+          <button data-route="/api/protected">Test protected route</button>
+          <button data-route="/api/status">Discovery &amp; session</button>
+          <button data-route="/api/jwks">JWKS</button>
+        </div>
+      </section>
+      <section>
+        <h2>Service API</h2>
+        <p>Read users, roles, and catalog entries in this client’s namespace.</p>
+        <div class="actions">
+          <label>Page <input id="page" type="number" min="1" max="100000" value="1"></label>
+          <label>Per page <input id="size" type="number" min="1" max="100" value="20"></label>
+          <button id="users">List users</button>
+          <button data-route="/api/service/roles">List roles</button>
+          <button data-route="/api/service/catalog">Read catalog</button>
+        </div>
+        <div class="actions">
+          <label>User ID <input id="user-id" list="user-options" maxlength="128" placeholder="Select or paste a user ID"></label>
+          <datalist id="user-options"></datalist>
+          <button data-user="claims">User grants</button>
+          <button data-user="roles">User roles</button>
+        </div>
+      </section>
+      <section>
+        <h2>Create user <small>TRUSTED CLIENT ONLY</small></h2>
+        <p>Create a local IdP account in this client’s namespace. The IdP returns HTTP 403 if the client is untrusted.</p>
+        <form id="create-user" class="management" method="post">
+          <label>Username <input name="username" required minlength="3" maxlength="100" autocomplete="off"></label>
+          <label>Initial password <input name="password" type="password" required minlength="10" maxlength="128" autocomplete="new-password"></label>
+          <label>Display name (optional) <input name="displayName"></label>
+          <label>Email (optional) <input name="email" type="email"></label>
+          <div class="actions"><button class="primary">Create user</button></div>
+        </form>
+      </section>
+      <section>
+        <h2>Role management <small>WRITES REQUIRE TRUST</small></h2>
+        <p>Create and edit namespace roles, or assign them to users. Use approved claim keys from <strong>Read catalog</strong>.</p>
+        <div class="actions">
+          <label>Role <select id="role-select"><option value="">New role</option></select></label>
+          <button data-route="/api/service/roles">Load roles</button>
+        </div>
+        <form id="save-role" class="management" method="post">
+          <label>Role name <input name="name" required></label>
+          <label>Description (optional) <input name="description"></label>
+          <label>Claim keys (comma- or line-separated) <textarea name="claimKeys" rows="3" required placeholder="testclient.demo.read"></textarea></label>
+          <div class="actions">
+            <button id="save-role-button" class="primary">Create role</button>
+            <button id="delete-role" type="button" disabled>Delete role</button>
+          </div>
+        </form>
+        <form id="assign-role" class="management assignment" method="post">
+          <label>User ID <input name="userId" list="user-options" maxlength="128" pattern="[a-zA-Z0-9_\-]+" required placeholder="Select or paste a user ID"></label>
+          <label>Assignment reason (optional) <input name="reason"></label>
+          <div class="actions">
+            <button id="assign-user" name="operation" value="assign" disabled>Assign</button>
+            <button id="unassign-user" name="operation" value="unassign" disabled>Unassign</button>
+          </div>
+        </form>
+      </section>
+      <section>
+        <h2>RabbitMQ</h2>
+        <p id="broker">Checking broker…</p>
+        <p>Publish the full demo claim catalog. This can retire earlier broker declarations for this namespace.</p>
+        <div class="actions">
+          <button id="publish" data-route="/api/broker/publish" data-method="POST" disabled>Publish demo catalog</button>
+          <button id="reload">Check status</button>
+        </div>
+      </section>
+    </div>
+    <section class="output" aria-labelledby="response">
+      <h2 id="response">Response</h2>
+      <p id="result" role="status">Choose an action to see its HTTP status and response.</p>
+      <pre id="body" tabindex="0" hidden></pre>
+    </section>
+  </main>
+</body>
+</html>

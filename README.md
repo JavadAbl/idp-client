@@ -1,0 +1,38 @@
+# IdP test client
+
+A loopback-only Node.js 24 backend and browser dashboard for the IdP at
+`http://localhost:3000`. Run `npm ci` and `npm start`, then open
+`http://localhost:3001` (the registered hostname). If `.env` is missing, copy
+`.env.example` to `.env` and supply the client secret and, optionally, the broker
+keys and RabbitMQ URL. Use your IdP's exact issuer without a trailing slash.
+
+- **Sign in with SSO:** use an active account with `testclient` membership. The
+  backend uses OIDC code + PKCE and keeps tokens in memory. In the dashboard,
+  try UserInfo, inspect token claims, and manually rotate the refresh token.
+- **Test protected route:** while signed out expect 401. With a valid login and
+  no matching grant expect 403. To test 200, grant `testclient.demo.read` or an
+  applicable parent in the IdP, then refresh. Signing out shows the IdP
+  confirmation and, once `http://localhost:3001` is registered in the client's
+  post-logout redirect URIs, returns you to the dashboard; override the target
+  with `POST_LOGOUT_REDIRECT_URI` (must be registered at the IdP) or set it
+  empty to stay on the IdP's end-session page.
+- **Service API:** list paginated users and namespace roles, read the catalog,
+  and read one member's grants or roles. These actions exercise Basic auth
+  independently of SSO via the loopback backend. **Create user** creates a local
+  namespace member. **Role management** creates, edits, deletes, assigns, and
+  unassigns roles. The IdP returns 403 for writes until an IdP admin marks this
+  registration trusted; reading remains available.
+- **RabbitMQ:** configure `AMQP_URL`, `BROKER_KEY`, and `BROKER_IDP_KEY`.
+  Use **Publish demo catalog** to declare `demo/read` and then read the catalog
+  to confirm IdP acceptance. A broker confirmation only confirms delivery to
+  RabbitMQ. Catalog declarations replace this client's broker-managed entries;
+  turn on `AUTO_PUBLISH_CATALOG=true` only if the demo declares your full catalog.
+  The client then publishes on connect and hourly. Use one consumer per
+  namespace for this local demo. Revoke a signed-in user's session at the IdP
+  to try the broker deny cache. Claim update events flag existing snapshots for
+  refresh; service reads are uncached.
+- **Back-channel logout:** implemented at `/backchannel-logout`, inactive at the
+  IdP until that URL is registered as a callback. The broker is independent.
+
+Keep `.env` private. The session store and deny cache are in memory and reset
+when the process restarts. This is a local test client, not a shared deployment.

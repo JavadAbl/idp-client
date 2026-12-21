@@ -1,0 +1,40 @@
+:root {
+  color-scheme: dark;
+  font: 16px/1.55 system-ui, sans-serif;
+  background: #10141d;
+  color: #e8eef8;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 1120px; margin: auto; padding: 48px 24px; }
+header { margin-bottom: 30px; }
+.eyebrow { color: #8de2cc; font: 700 .76rem ui-monospace, monospace; letter-spacing: .16em; }
+h1 { font-size: clamp(2.25rem, 6vw, 4rem); letter-spacing: -.055em; line-height: 1.1; margin: .2em 0; }
+h2 { margin: 0; font-size: 1.2rem; }
+p { color: #b9c6d9; margin: .65em 0 1em; }
+small { color: #a7e3d5; font: .65rem ui-monospace, monospace; vertical-align: middle; padding-left: .4rem; }
+code { color: #a7e3d5; overflow-wrap: anywhere; }
+#connection { display: inline-block; padding: .32rem .7rem; border-radius: 2rem; background: #263248; }
+#connection[data-ok="true"] { background: #163e3a; color: #b6f7e7; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+section { border: 1px solid #33415a; background: #182131; border-radius: 14px; padding: 22px; min-width: 0; }
+.actions { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+button, input, select, textarea { font: inherit; font-size: .86rem; min-height: 38px; border-radius: 7px; }
+button { background: #253650; color: #edf5ff; border: 1px solid #455d80; padding: 6px 12px; cursor: pointer; }
+button:hover:not(:disabled) { background: #344a6a; }
+button.primary { background: #8de2cc; color: #102820; border-color: transparent; font-weight: 700; }
+button.primary:hover { background: #b5f7e7; }
+button:disabled { opacity: .48; cursor: default; }
+label { display: grid; color: #b9c6d9; font-size: .78rem; gap: 3px; }
+input, select, textarea { border: 1px solid #455d80; background: #101927; color: inherit; padding: 5px 8px; }
+input { width: 76px; }
+#user-id { width: min(230px, 70vw); }
+.management { display: grid; gap: 10px; margin-top: 14px; }
+.management input, .management textarea { width: 100%; }
+.management textarea { resize: vertical; }
+.management .actions { margin-top: 0; }
+.assignment { border-top: 1px solid #33415a; padding-top: 14px; }
+.output { margin-top: 16px; }
+pre { padding: 14px; margin: 0; border-radius: 8px; background: #0e1420; color: #b5e8df; max-height: 32rem; overflow: auto; font-size: .8rem; }
+:focus-visible { outline: 2px solid #8de2cc; outline-offset: 3px; }
+@media (max-width: 750px) { .grid { grid-template-columns: 1fr; } main { padding: 26px 16px; } }

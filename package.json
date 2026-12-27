@@ -3,7 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
-  "scripts": { "start": "node --env-file-if-exists=.env server.mjs", "test:e2e": "node e2e-test.mjs" },
-  "dependencies": { "amqplib": "^0.10.9", "jose": "^6.1.0" }
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "test:e2e": "node e2e-test.mjs"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.9",
+    "jose": "^6.1.0"
+  }
 }

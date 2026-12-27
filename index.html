@@ -20,9 +20,9 @@
         <h2>Authentication</h2>
         <p id="identity">Checking your session…</p>
         <div class="actions">
-          <form method="post" action="/login"><button class="primary">Sign in with SSO</button></form>
-          <form method="post" action="/login?reauth=1"><button>Force sign-in</button></form>
-          <form method="post" action="/logout"><button id="logout" disabled>Sign out at IdP</button></form>
+          <form method="post" action="/login"><button class="primary">Sign in</button></form>
+          <form method="post" action="/login?reauth=1"><button>Sign in as someone else</button></form>
+          <form method="post" action="/logout"><button id="logout" disabled>Sign out</button></form>
           <button data-route="/api/userinfo">UserInfo</button>
           <button id="refresh" data-route="/api/refresh" data-method="POST" disabled>Refresh tokens</button>
         </div>

@@ -4,6 +4,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 export const catalog = [{ claim: 'demo/read', title: 'Read the IdP test client demo' }];
 const routes = ['iam.session.revoked', 'iam.user.claims.updated'];
 const sync = 'iam.claims.catalog.sync';
+// IdP-owned topic exchange on the shared broker (idp-broker skill).
+const exchange = 'idp';
 const canonical = value => {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -21,7 +23,7 @@ export function startBroker({ clientId, namespace, revoke, claimsUpdated }) {
   const inbound = process.env.BROKER_IDP_KEY;
   const automatic = process.env.AUTO_PUBLISH_CATALOG === 'true';
   const state = { configured: !!(url && inbound && outbound), connected: false, automatic,
-    exchange: 'iam', queue: namespace + '.iam', routes, lastPublished: null, lastEvent: null, dropped: 0 };
+    exchange, queue: namespace + '.iam', routes, lastPublished: null, lastEvent: null, dropped: 0 };
   let channel, publishing;
 
   function receive(active, message) {
@@ -55,7 +57,7 @@ export function startBroker({ clientId, namespace, revoke, claimsUpdated }) {
     const active = channel;
     const event = { event: sync, client: clientId, emittedAt: new Date().toISOString(), payload: { claims: catalog } };
     publishing = new Promise((resolve, reject) => {
-      active.publish('iam', sync, Buffer.from(JSON.stringify({ ...event, signature: sign(outbound, event) })),
+      active.publish(exchange, sync, Buffer.from(JSON.stringify({ ...event, signature: sign(outbound, event) })),
         { persistent: true, mandatory: true, contentType: 'application/json', messageId: event.emittedAt },
         error => error ? reject(error) : resolve());
     }).then(() => {
@@ -85,9 +87,9 @@ export function startBroker({ clientId, namespace, revoke, claimsUpdated }) {
         setTimeout(connect, 5000).unref();
       });
       active.once('close', () => connection.close().catch(() => {}));
-      await active.assertExchange('iam', 'topic', { durable: true });
+      await active.assertExchange(exchange, 'topic', { durable: true });
       await active.assertQueue(state.queue, { durable: true });
-      for (const route of routes) await active.bindQueue(state.queue, 'iam', route);
+      for (const route of routes) await active.bindQueue(state.queue, exchange, route);
       await active.prefetch(10);
       await active.consume(state.queue, message => receive(active, message), { exclusive: true });
       channel = active;

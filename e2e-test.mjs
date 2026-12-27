@@ -17,13 +17,15 @@
  *   gone, registry/audit/broker/back-channel reconciled; "no" → survives)
  *
  * Usage: node e2e-test.mjs
- * Requires the IdP and the client to be running (npm start).
+ * Requires the client to be running (npm start). The IdP defaults to
+ * http://localhost:3000; set E2E_IDP (e.g. https://idp.atie-sazan.com) to run
+ * the suite against a deployed IdP.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 
-const CLIENT = 'http://localhost:3001';
-const IDP = 'http://localhost:3000';
+const CLIENT = process.env.E2E_CLIENT ?? 'http://localhost:3001';
+const IDP = process.env.E2E_IDP ?? 'http://localhost:3000';
 const ADMIN_USER = process.env.IDP_ADMIN_USERNAME ?? 'admin';
 const ADMIN_PASS = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
 const CLIENT_ID = 'test-client';
@@ -245,8 +247,8 @@ try {
       (r.headers.get('content-security-policy') ?? '').includes("default-src 'self'"));
   }
   const html = await (await fetch(CLIENT + '/')).text();
-  ok('dashboard markup has SSO / protected / service / broker sections',
-    html.includes('Sign in with SSO') && html.includes('Test protected route') &&
+  ok('dashboard markup has sign-in / protected / service / broker sections',
+    html.includes('Sign in') && html.includes('Sign out') && html.includes('Test protected route') &&
     html.includes('Create user') && html.includes('Publish demo catalog'));
 
   const badHost = await rawRequest('GET', CLIENT + '/api/status', { host: 'evil.example' });
@@ -527,14 +529,20 @@ try {
   ok('POST /logout → 303 to IdP end_session_endpoint', logout.status === 303 && !!endUrl && endUrl.startsWith(IDP + '/oidc/session/end'),
     endUrl?.slice(0, 80));
   ok('end-session URL carries client_id', !!endUrl && new URL(endUrl).searchParams.get('client_id') === CLIENT_ID);
+  ok('end-session URL carries id_token_hint', !!endUrl && (new URL(endUrl).searchParams.get('id_token_hint') ?? '').split('.').length === 3);
   ok('end-session URL carries post_logout_redirect_uri', !!endUrl && new URL(endUrl).searchParams.get('post_logout_redirect_uri') === CLIENT);
   const s3 = await json(await request(jar2, 'GET', CLIENT + '/api/status'));
   ok('client session cleared after logout', s3.session === null);
 
-  // IdP confirmation page → POST xsrf + logout=yes, as a browser does.
+  // IdP end-session page (default logout mode: all-apps — one action, no
+  // stay option; with id_token_hint the page auto-submits).
   const endPage = await request(jar2, 'GET', endUrl);
   const endHtml = await endPage.text();
-  ok('IdP end-session page renders (confirmation)', endPage.status === 200 && endHtml.includes('op.logoutForm'), String(endPage.status));
+  ok('IdP end-session page renders (all-apps default)', endPage.status === 200 && endHtml.includes('op.logoutForm'), String(endPage.status));
+  ok('default all-apps page is single-action (no stay button)',
+    !endHtml.includes('class="btn btn-no"') && endHtml.includes('name="logout" value="yes"'));
+  ok('default all-apps page links the auto-submit script (id_token_hint present)',
+    endHtml.includes('/branding/logout-page.js?v='));
   const xsrf = /name="xsrf" value="([^"]+)"/.exec(endHtml)?.[1];
   const confirmAction = /id="op\.logoutForm"[^>]*action="([^"]+)"/.exec(endHtml)?.[1];
   must(!!xsrf && !!confirmAction, 'end-session page exposes xsrf + confirm action');
@@ -585,41 +593,96 @@ try {
     ok('next login shows the password form (silent SSO did not fire)', formPage.status === 200 && formHtml.includes('name="password"'));
   }
 
-  // ── 10b. "No, stay signed in" leaves the IdP session alive ──────────────
-  section('10b. End-session cancel ("no") keeps the IdP session');
-  const jar3 = newJar();
-  const login3 = await ssoLogin(jar3, username, password);
-  must(!login3.error, 'login for cancel-path test succeeds');
-  r = await request(jar3, 'POST', CLIENT + '/logout', { headers: { origin: CLIENT } });
-  const cancelEndUrl = r.headers.get('location');
-  const cancelPage = await request(jar3, 'GET', cancelEndUrl);
-  const cancelHtml = await cancelPage.text();
-  const cancelXsrf = /name="xsrf" value="([^"]+)"/.exec(cancelHtml)?.[1];
-  const cancelAction = /id="op\.logoutForm"[^>]*action="([^"]+)"/.exec(cancelHtml)?.[1];
-  must(!!cancelXsrf && !!cancelAction, 'cancel page exposes xsrf + action');
-  // Submit WITHOUT logout=yes → "stay signed in" (only this client's grant is
-  // dropped; the IdP session survives). With a registered post-logout URI the
-  // provider redirects there (no client_id forwarded, unlike the no-URI case).
-  const cancelRes = await request(jar3, 'POST', new URL(cancelAction, IDP).href, {
-    form: { xsrf: cancelXsrf }, headers: { origin: IDP },
-  });
-  ok('POST without logout=yes → 303 (stay branch)', cancelRes.status === 303, String(cancelRes.status));
-  ok('stay branch redirects back to the post-logout URI',
-    (cancelRes.headers.get('location') ?? '').startsWith(CLIENT + '/'),
-    cancelRes.headers.get('location')?.slice(0, 80));
-  // The IdP session survives: a fresh authorization silent-SSOs (303 through
-  // the interaction) instead of showing the password form.
-  const authCancel = await request(jar3, 'GET', otherAuth.href);
-  const cancelInter = authCancel.headers.get('location');
-  ok('authorization after cancel still hits the interaction', authCancel.status === 303 && !!cancelInter?.includes('/interaction/'));
-  if (cancelInter?.includes('/interaction/')) {
-    const silent = await request(jar3, 'GET', new URL(cancelInter, IDP).href);
-    ok('interaction silent-SSOs (303, no password form) after cancel', silent.status === 303,
-      `status=${silent.status} location=${silent.headers.get('location')?.slice(0, 60)}`);
+  // ── 10b. "No, stay signed in" leaves the IdP session alive (choice mode) ──
+  section('10b. End-session cancel ("no") keeps the IdP session (choice mode)');
+  // The stay branch only exists in the 'choice' logout mode (the default is
+  // all-apps), so switch the admin setting for this section.
+  const choiceModeSet = await admin('PUT', '/api/logout/settings', { mode: 'choice' });
+  must(choiceModeSet.status === 200 && choiceModeSet.data?.mode === 'choice', 'admin can set logout mode to choice', String(choiceModeSet.status));
+  try {
+    const jar3 = newJar();
+    const login3 = await ssoLogin(jar3, username, password);
+    must(!login3.error, 'login for cancel-path test succeeds');
+    r = await request(jar3, 'POST', CLIENT + '/logout', { headers: { origin: CLIENT } });
+    const cancelEndUrl = r.headers.get('location');
+    const cancelPage = await request(jar3, 'GET', cancelEndUrl);
+    const cancelHtml = await cancelPage.text();
+    ok('choice mode page has the stay button', cancelHtml.includes('class="btn btn-no"'));
+    const cancelXsrf = /name="xsrf" value="([^"]+)"/.exec(cancelHtml)?.[1];
+    const cancelAction = /id="op\.logoutForm"[^>]*action="([^"]+)"/.exec(cancelHtml)?.[1];
+    must(!!cancelXsrf && !!cancelAction, 'cancel page exposes xsrf + action');
+    // Submit WITHOUT logout=yes → "stay signed in" (only this client's grant is
+    // dropped; the IdP session survives). With a registered post-logout URI the
+    // provider redirects there (no client_id forwarded, unlike the no-URI case).
+    const cancelRes = await request(jar3, 'POST', new URL(cancelAction, IDP).href, {
+      form: { xsrf: cancelXsrf }, headers: { origin: IDP },
+    });
+    ok('POST without logout=yes → 303 (stay branch)', cancelRes.status === 303, String(cancelRes.status));
+    ok('stay branch redirects back to the post-logout URI',
+      (cancelRes.headers.get('location') ?? '').startsWith(CLIENT + '/'),
+      cancelRes.headers.get('location')?.slice(0, 80));
+    // The IdP session survives: a fresh authorization silent-SSOs (303 through
+    // the interaction) instead of showing the password form.
+    const authCancel = await request(jar3, 'GET', otherAuth.href);
+    const cancelInter = authCancel.headers.get('location');
+    ok('authorization after cancel still hits the interaction', authCancel.status === 303 && !!cancelInter?.includes('/interaction/'));
+    if (cancelInter?.includes('/interaction/')) {
+      const silent = await request(jar3, 'GET', new URL(cancelInter, IDP).href);
+      ok('interaction silent-SSOs (303, no password form) after cancel', silent.status === 303,
+        `status=${silent.status} location=${silent.headers.get('location')?.slice(0, 60)}`);
+    }
+    // And the IdP session row is still active.
+    const cancelActive = ((await admin('GET', '/api/sessions')).data ?? []).some((s) => s.userId === userId && s.status === 'active');
+    ok('IdP session registry still has an active session after cancel', cancelActive);
+  } finally {
+    await admin('PUT', '/api/logout/settings', { mode: 'all-apps' });
   }
-  // And the IdP session row is still active.
-  const cancelActive = ((await admin('GET', '/api/sessions')).data ?? []).some((s) => s.userId === userId && s.status === 'active');
-  ok('IdP session registry still has an active session after cancel', cancelActive);
+
+  // ── 10c. IdP logout mode 'all-apps' (default) removes the stay choice ────
+  section('10c. IdP logout mode all-apps (unconditional sign-out, default)');
+  const originalLogoutMode = (await admin('GET', '/api/logout/settings')).data?.mode ?? 'all-apps';
+  must(originalLogoutMode === 'all-apps', 'IdP default logout mode is all-apps', originalLogoutMode);
+  const logoutModeSet = await admin('PUT', '/api/logout/settings', { mode: 'all-apps' });
+  must(logoutModeSet.status === 200 && logoutModeSet.data?.mode === 'all-apps', 'admin can set logout mode to all-apps', String(logoutModeSet.status));
+  try {
+    const jar4 = newJar();
+    const login4 = await ssoLogin(jar4, username, password);
+    must(!login4.error, 'login for all-apps logout test succeeds');
+    r = await request(jar4, 'POST', CLIENT + '/logout', { headers: { origin: CLIENT } });
+    const allEndUrl = r.headers.get('location');
+    const allHasHint = !!allEndUrl && (new URL(allEndUrl).searchParams.get('id_token_hint') ?? '').split('.').length === 3;
+    ok('all-apps logout URL carries id_token_hint', allHasHint);
+    const allPage = await request(jar4, 'GET', allEndUrl);
+    const allHtml = await allPage.text();
+    ok('all-apps logout page is single-action (no stay button)', allPage.status === 200 &&
+      allHtml.includes('op.logoutForm') && !allHtml.includes('class="btn btn-no"') && allHtml.includes('name="logout" value="yes"'),
+      String(allPage.status));
+    ok('all-apps + valid id_token_hint links the auto-submit script', allHtml.includes('/branding/logout-page.js?v='));
+    const allXsrf = /name="xsrf" value="([^"]+)"/.exec(allHtml)?.[1];
+    const allAction = /id="op\.logoutForm"[^>]*action="([^"]+)"/.exec(allHtml)?.[1];
+    must(!!allXsrf && !!allAction, 'all-apps page exposes xsrf + confirm action');
+    // Auto-submit sends logout=yes; emulate the same POST to confirm it ends
+    // the IdP session (the script adds the logout=yes field before submit()).
+    const allConfirm = await request(jar4, 'POST', new URL(allAction, IDP).href, {
+      form: { xsrf: allXsrf, logout: 'yes' }, headers: { origin: IDP },
+    });
+    ok('all-apps POST logout=yes → 303 back to post-logout URI',
+      allConfirm.status === 303 && (allConfirm.headers.get('location') ?? '').startsWith(CLIENT + '/'),
+      allConfirm.headers.get('location')?.slice(0, 80));
+    // No silent SSO: the next authorization asks for the password again.
+    const authAll = await request(jar4, 'GET', otherAuth.href);
+    const allInter = authAll.headers.get('location');
+    ok('authorization after all-apps logout lands on the login interaction',
+      authAll.status === 303 && !!allInter?.includes('/interaction/'));
+    if (allInter?.includes('/interaction/')) {
+      const allForm = await request(jar4, 'GET', new URL(allInter, IDP).href);
+      ok('next login after all-apps logout shows the password form',
+        allForm.status === 200 && (await allForm.text()).includes('name="password"'));
+    }
+  } finally {
+    await admin('PUT', '/api/logout/settings', { mode: originalLogoutMode });
+  }
+  ok('IdP logout mode restored to all-apps', (await admin('GET', '/api/logout/settings')).data?.mode === 'all-apps');
 
   // ── 11. Untrusted client cannot write ────────────────────────────────────
   section('11. Untrusted-write guard');

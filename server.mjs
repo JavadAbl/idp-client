@@ -209,7 +209,7 @@ async function handle(request, response) {
       if (sessions.has(key) || !session) {
         const id = random();
         sessions.delete(key);
-        sessions.set(id, { identity, access, bearer: data.access_token, refresh: data.refresh_token, until: Date.now() + lifetime });
+        sessions.set(id, { identity, access, bearer: data.access_token, refresh: data.refresh_token, idToken: data.id_token, until: Date.now() + lifetime });
         cookie(response, id, lifetime / 1000);
         return redirect(response, '/');
       }
@@ -217,11 +217,18 @@ async function handle(request, response) {
     }
     if (method === 'POST' && pathname === '/logout') {
       const { doc } = await discover();
+      // The IdP may auto-confirm logout when id_token_hint is present (its
+      // 'all-apps' mode), so read the session's id_token before clearing it.
+      const idToken = session?.idToken;
       sessions.delete(key);
       for (const [state, flow] of pending) if (flow.browser === key) pending.delete(state);
       cookie(response);
       const end = new URL(doc.end_session_endpoint);
       end.searchParams.set('client_id', clientId);
+      // Lets the IdP verify the requester and (in all-apps mode) skip the
+      // confirmation page. An expired id_token is still accepted by the
+      // provider for logout (it validates signature/audience, not exp).
+      if (idToken) end.searchParams.set('id_token_hint', idToken);
       // Registered on the client in the IdP admin console; without it the IdP
       // falls back to its own end-session success page.
       if (postLogoutRedirect) end.searchParams.set('post_logout_redirect_uri', postLogoutRedirect);

@@ -6,16 +6,21 @@ A loopback-only Node.js 24 backend and browser dashboard for the IdP at
 `.env.example` to `.env` and supply the client secret and, optionally, the broker
 keys and RabbitMQ URL. Use your IdP's exact issuer without a trailing slash.
 
-- **Sign in with SSO:** use an active account with `testclient` membership. The
-  backend uses OIDC code + PKCE and keeps tokens in memory. In the dashboard,
-  try UserInfo, inspect token claims, and manually rotate the refresh token.
+- **Sign in:** use an active account with `testclient` membership. The backend
+  uses OIDC code + PKCE and keeps tokens in memory. In the dashboard, try
+  UserInfo, inspect token claims, and manually rotate the refresh token.
+  **Sign in as someone else** forces `prompt=login` to switch accounts.
 - **Test protected route:** while signed out expect 401. With a valid login and
   no matching grant expect 403. To test 200, grant `testclient.demo.read` or an
-  applicable parent in the IdP, then refresh. Signing out shows the IdP
-  confirmation and, once `http://localhost:3001` is registered in the client's
-  post-logout redirect URIs, returns you to the dashboard; override the target
-  with `POST_LOGOUT_REDIRECT_URI` (must be registered at the IdP) or set it
-  empty to stay on the IdP's end-session page.
+  applicable parent in the IdP, then refresh. **Sign out** sends the browser to
+  the IdP confirmation with `client_id`, `id_token_hint`, and (once
+  `http://localhost:3001` is registered in the client's post-logout redirect
+  URIs) `post_logout_redirect_uri` so the user returns to the dashboard; override
+  the target with `POST_LOGOUT_REDIRECT_URI` (must be registered at the IdP) or
+  set it empty to stay on the IdP's end-session page. The IdP admin console's
+  **Logout** section selects the flow: `all-apps` (default — unconditional
+  sign-out; with `id_token_hint` the IdP skips the dialog and briefly shows a
+  "please wait" page) or `choice` (dialog with "stay signed in").
 - **Service API:** list paginated users and namespace roles, read the catalog,
   and read one member's grants or roles. These actions exercise Basic auth
   independently of SSO via the loopback backend. **Create user** creates a local

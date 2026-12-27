@@ -23,7 +23,7 @@ export function startBroker({ clientId, namespace, revoke, claimsUpdated }) {
   const inbound = process.env.BROKER_IDP_KEY;
   const automatic = process.env.AUTO_PUBLISH_CATALOG === 'true';
   const state = { configured: !!(url && inbound && outbound), connected: false, automatic,
-    exchange, queue: namespace + '.iam', routes, lastPublished: null, lastEvent: null, dropped: 0 };
+    exchange, queue: 'idp.' + namespace + '.iam', routes, lastPublished: null, lastEvent: null, dropped: 0 };
   let channel, publishing;
 
   function receive(active, message) {

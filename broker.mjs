@@ -17,11 +17,11 @@ function brokerError(status, message) {
   return Object.assign(new Error(message), { status });
 }
 
-export function startBroker({ clientId, namespace, revoke, claimsUpdated }) {
-  const url = process.env.AMQP_URL;
-  const outbound = process.env.BROKER_KEY;
-  const inbound = process.env.BROKER_IDP_KEY;
-  const automatic = process.env.AUTO_PUBLISH_CATALOG === 'true';
+export function startBroker({ clientId, namespace, revoke, claimsUpdated, config = {} }) {
+  const url = config.url ?? process.env.AMQP_URL;
+  const outbound = config.outbound ?? process.env.BROKER_KEY;
+  const inbound = config.inbound ?? process.env.BROKER_IDP_KEY;
+  const automatic = config.automatic ?? process.env.AUTO_PUBLISH_CATALOG === 'true';
   const state = { configured: !!(url && inbound && outbound), connected: false, automatic,
     exchange, queue: 'idp.' + namespace + '.iam', routes, lastPublished: null, lastEvent: null, dropped: 0 };
   let channel, publishing;

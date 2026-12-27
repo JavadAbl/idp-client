@@ -1,10 +1,15 @@
 # IdP test client
 
 A loopback-only Node.js 24 backend and browser dashboard for the IdP at
-`http://localhost:3000`. Run `npm ci` and `npm start`, then open
-`http://localhost:3001` (the registered hostname). If `.env` is missing, copy
-`.env.example` to `.env` and supply the client secret and, optionally, the broker
-keys and RabbitMQ URL. Use your IdP's exact issuer without a trailing slash.
+`http://localhost:3000` or a deployed IdP. Each environment has a standalone
+env file: `.env.local` (local IdP) and `.env.prod` (deployed IdP). Run
+`npm ci` and `npm start` (both targets, with a chooser) or pin one target with
+`npm run start:local` / `npm run start:prod`, then open `http://localhost:3001`
+(the registered hostname). If an env file is missing, copy `.env.example` and
+supply the client secret and, optionally, the broker keys and RabbitMQ URL. Use
+your IdP's exact issuer without a trailing slash. With both env files present
+the page asks you to choose **Local IdP** or **Deployed IdP** before showing the
+dashboard; use **Switch IdP server** to change later.
 
 - **Sign in:** use an active account with `testclient` membership. The backend
   uses OIDC code + PKCE and keeps tokens in memory. In the dashboard, try
@@ -39,5 +44,6 @@ keys and RabbitMQ URL. Use your IdP's exact issuer without a trailing slash.
 - **Back-channel logout:** implemented at `/backchannel-logout`, inactive at the
   IdP until that URL is registered as a callback. The broker is independent.
 
-Keep `.env` private. The session store and deny cache are in memory and reset
-when the process restarts. This is a local test client, not a shared deployment.
+Keep the env files private. The session store and deny cache are in memory and
+reset when the process restarts. This is a local test client, not a shared
+deployment.

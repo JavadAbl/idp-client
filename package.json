@@ -7,7 +7,9 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env server.mjs",
+    "start": "node server.mjs",
+    "start:local": "node server.mjs --target=local",
+    "start:prod": "node server.mjs --target=deploy",
     "test:e2e": "node e2e-test.mjs"
   },
   "dependencies": {

@@ -214,6 +214,12 @@ try {
   section('0. IdP availability & admin token');
   const health = await fetch(IDP + '/api/health');
   must(health.ok, 'IdP /api/health responds 200');
+  const targetId = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(new URL(IDP).hostname) ? 'local' : 'deploy';
+  const selectRes = await fetch(CLIENT + '/select', {
+    method: 'POST', headers: { origin: CLIENT, 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'target=' + targetId, redirect: 'manual',
+  });
+  must(selectRes.status === 303, 'client /select switches to ' + targetId + ' IdP', String(selectRes.status));
   const statusRes = await fetch(CLIENT + '/api/status');
   const status0 = await json(statusRes);
   must(statusRes.status === 200 && status0.idp.ok, 'client /api/status reports IdP connected');

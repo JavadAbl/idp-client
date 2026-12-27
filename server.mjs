@@ -4,29 +4,167 @@ import { readFile } from 'node:fs/promises';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { startBroker, catalog } from './broker.mjs';
 
-const issuer = process.env.ISSUER ?? 'http://localhost:3000';
-const origin = new URL(process.env.CLIENT_ORIGIN ?? 'http://localhost:3001').origin;
-const clientId = process.env.CLIENT_ID ?? 'test-client';
-const namespace = process.env.SERVICE_NAMESPACE ?? 'testclient';
-const secret = process.env.CLIENT_SECRET;
-const resource = issuer + '/rs/' + namespace;
-const redirectUri = origin + '/callback';
-// Must match a post_logout_redirect_uris entry registered for this client at
-// the IdP (an exact match — the registered value is the bare origin); override
-// with POST_LOGOUT_REDIRECT_URI, or set to empty to land on the IdP's own
-// end-session page.
-const postLogoutRedirect = process.env.POST_LOGOUT_REDIRECT_URI ?? origin;
-const required = namespace + '.demo.read';
 const cookieName = 'idp_test_sid';
 const sessions = new Map(), pending = new Map(), denied = new Map(), logoutIds = new Map();
 const lifetime = 7 * 86400_000;
 const random = () => randomBytes(32).toString('base64url');
 const validString = value => typeof value === 'string' && value.length > 0;
+
+// ── selectable IdP targets ──────────────────────────────────────────────────
+// Each env file is standalone and describes ONE IdP target (ISSUER, client
+// credentials, namespace, broker settings). The server loads both files and
+// the browser picks a target before the dashboard is shown. `--target=local`
+// or `--target=deploy` restricts the chooser to that one env file.
+function parseEnv(text) {
+  const data = {};
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq === -1) continue;
+    const key = line.slice(0, eq).trim();
+    let value = line.slice(eq + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
+      value = value.slice(1, -1);
+    data[key] = value;
+  }
+  return data;
+}
+async function loadEnvFile(file) {
+  try {
+    return parseEnv(await readFile(new URL(file, import.meta.url), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+const onlyTarget = process.argv.find(arg => arg.startsWith('--target='))?.slice('--target='.length)
+  ?? process.env.IDP_TARGETS?.split(',').map(value => value.trim()).find(Boolean);
+const envFiles = [
+  { id: 'local', label: 'Local IdP', file: '.env.local' },
+  { id: 'deploy', label: 'Deployed IdP', file: '.env.prod' },
+];
+const loaded = [];
+for (const spec of envFiles) {
+  if (onlyTarget && spec.id !== onlyTarget) continue;
+  const env = await loadEnvFile(spec.file);
+  if (env) loaded.push({ spec, env });
+}
+const origin = new URL(
+  process.env.CLIENT_ORIGIN ?? loaded[0]?.env.CLIENT_ORIGIN ?? 'http://localhost:3001',
+).origin;
+const host = new URL(origin).host;
+const targets = new Map();
+for (const { spec, env } of loaded) {
+  const issuer = (env.ISSUER ?? '').trim();
+  if (!issuer) continue;
+  const clientId = env.CLIENT_ID || 'test-client';
+  const namespace = env.SERVICE_NAMESPACE || 'testclient';
+  targets.set(spec.id, {
+    id: spec.id, label: spec.label, issuer, clientId, namespace,
+    secret: env.CLIENT_SECRET || undefined,
+    // Empty on purpose means "stay on the IdP's end-session page".
+    postLogoutRedirect: env.POST_LOGOUT_REDIRECT_URI !== undefined ? env.POST_LOGOUT_REDIRECT_URI : origin,
+    resource: issuer + '/rs/' + namespace,
+    redirectUri: origin + '/callback',
+    required: namespace + '.demo.read',
+    broker: {
+      url: env.AMQP_URL || undefined,
+      outbound: env.BROKER_KEY || undefined,
+      inbound: env.BROKER_IDP_KEY || undefined,
+      automatic: env.AUTO_PUBLISH_CATALOG === 'true',
+    },
+  });
+}
+if (!targets.size) {
+  // Fallback: allow configuration through the process environment (no env files).
+  const issuer = (process.env.ISSUER ?? '').trim();
+  if (issuer) {
+    const clientId = process.env.CLIENT_ID || 'test-client';
+    const namespace = process.env.SERVICE_NAMESPACE || 'testclient';
+    targets.set('default', {
+      id: 'default', label: 'IdP', issuer, clientId, namespace,
+      secret: process.env.CLIENT_SECRET || undefined,
+      postLogoutRedirect: process.env.POST_LOGOUT_REDIRECT_URI !== undefined
+        ? process.env.POST_LOGOUT_REDIRECT_URI : origin,
+      resource: issuer + '/rs/' + namespace,
+      redirectUri: origin + '/callback',
+      required: namespace + '.demo.read',
+      broker: {
+        url: process.env.AMQP_URL || undefined,
+        outbound: process.env.BROKER_KEY || undefined,
+        inbound: process.env.BROKER_IDP_KEY || undefined,
+        automatic: process.env.AUTO_PUBLISH_CATALOG === 'true',
+      },
+    });
+  }
+}
+const targetsByIssuer = new Map([...targets.values()].map(entry => [entry.issuer, entry]));
+let active = null;
+const brokers = new Map();
+function brokerFor(target) {
+  if (!brokers.has(target.id)) {
+    brokers.set(target.id, startBroker({
+      clientId: target.clientId, namespace: target.namespace, config: target.broker,
+      revoke,
+      claimsUpdated(sub) {
+        for (const session of sessions.values()) if (session.access.sub === sub) session.claimsUpdated = true;
+      },
+    }));
+  }
+  return brokers.get(target.id);
+}
+
+function selectTarget(id) {
+  const next = targets.get(id);
+  if (!next) fail(400, 'Unknown IdP server');
+  if (active?.id !== next.id) {
+    active = next;
+    sessions.clear(); pending.clear(); denied.clear(); logoutIds.clear();
+  }
+  brokerFor(next);
+  return next;
+}
+
+function clearTarget() {
+  active = null;
+  sessions.clear(); pending.clear(); denied.clear(); logoutIds.clear();
+}
+
+function current() {
+  if (!active) fail(409, 'Choose an IdP server first');
+  return active;
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, char => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]
+  ));
+}
+
 const assets = new Map(await Promise.all([
-  ['/', 'index.html', 'text/html; charset=utf-8'],
   ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
   ['/style.css', 'style.css', 'text/css; charset=utf-8'],
 ].map(async ([route, file, type]) => [route, [await readFile(new URL(file, import.meta.url)), type]])));
+const dashboardHtml = await readFile(new URL('index.html', import.meta.url));
+const chooserTemplate = await readFile(new URL('chooser.html', import.meta.url), 'utf8');
+
+function renderChooser() {
+  const cards = targets.size
+    ? [...targets.values()].map(entry => `<section class="target-card">
+        <h2>${escapeHtml(entry.label)}</h2>
+        <p class="target-url">${escapeHtml(entry.issuer)}</p>
+        <form method="post" action="/select">
+          <input type="hidden" name="target" value="${escapeHtml(entry.id)}">
+          <button class="primary" type="submit">Use ${escapeHtml(entry.label)}</button>
+        </form>
+      </section>`).join('\n')
+    : '<p>No IdP servers are configured. Create .env.local and/or .env.prod with ISSUER and CLIENT_SECRET.</p>';
+  return chooserTemplate.replace('<!--TARGETS-->', cards);
+}
+
+function publicTarget(entry) {
+  return { id: entry.id, label: entry.label, issuer: entry.issuer };
+}
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -56,13 +194,6 @@ function revoke(sid) {
   for (const [key, session] of sessions) if (session.access.sid === sid) sessions.delete(key);
 }
 
-const broker = startBroker({
-  clientId, namespace, revoke,
-  claimsUpdated(sub) {
-    for (const session of sessions.values()) if (session.access.sub === sub) session.claimsUpdated = true;
-  },
-});
-
 setInterval(() => {
   const now = Date.now();
   for (const [key, value] of sessions) if (value.until <= now) sessions.delete(key);
@@ -71,51 +202,54 @@ setInterval(() => {
   for (const [key, value] of logoutIds) if (value <= now) logoutIds.delete(key);
 }, 60_000).unref();
 
-let discovery;
-async function discover() {
-  if (!discovery) discovery = (async () => {
-    const res = await fetch(issuer + '/.well-known/openid-configuration', { signal: AbortSignal.timeout(5000), redirect: 'error' });
-    if (!res.ok) fail(502, 'Discovery returned HTTP ' + res.status);
-    const doc = await res.json();
-    if (doc.issuer !== issuer) fail(502, 'Discovery issuer does not match ISSUER');
-    for (const name of ['authorization_endpoint', 'token_endpoint', 'jwks_uri', 'userinfo_endpoint', 'end_session_endpoint']) {
-      if (!validString(doc[name]) || new URL(doc[name]).origin !== new URL(issuer).origin)
-        fail(502, 'Unexpected discovery endpoint: ' + name);
-    }
-    return { doc, jwks: createRemoteJWKSet(new URL(doc.jwks_uri), { timeoutDuration: 5000, cooldownDuration: 5000 }) };
-  })().catch(error => { discovery = undefined; throw error; });
-  return discovery;
+const discoveries = new Map();
+function discover(target) {
+  if (!discoveries.has(target.id)) {
+    const promise = (async () => {
+      const res = await fetch(target.issuer + '/.well-known/openid-configuration', { signal: AbortSignal.timeout(5000), redirect: 'error' });
+      if (!res.ok) fail(502, 'Discovery returned HTTP ' + res.status);
+      const doc = await res.json();
+      if (doc.issuer !== target.issuer) fail(502, 'Discovery issuer does not match ISSUER');
+      for (const name of ['authorization_endpoint', 'token_endpoint', 'jwks_uri', 'userinfo_endpoint', 'end_session_endpoint']) {
+        if (!validString(doc[name]) || new URL(doc[name]).origin !== new URL(target.issuer).origin)
+          fail(502, 'Unexpected discovery endpoint: ' + name);
+      }
+      return { doc, jwks: createRemoteJWKSet(new URL(doc.jwks_uri), { timeoutDuration: 5000, cooldownDuration: 5000 }) };
+    })().catch(error => { discoveries.delete(target.id); throw error; });
+    discoveries.set(target.id, promise);
+  }
+  return discoveries.get(target.id);
 }
 
-function basic(oidc = false) {
-  if (!secret) fail(503, 'Set CLIENT_SECRET in .env');
+function basic(oidc = false, target = current()) {
+  if (!target.secret) fail(503, 'Set CLIENT_SECRET in ' + (target.id === 'local' ? '.env.local' : '.env.prod'));
   const encode = value => new URLSearchParams({ value }).toString().slice(6);
-  const pair = oidc ? [encode(clientId), encode(secret)] : [clientId, secret];
+  const pair = oidc ? [encode(target.clientId), encode(target.secret)] : [target.clientId, target.secret];
   return 'Basic ' + Buffer.from(pair.join(':')).toString('base64');
 }
 
-async function token(params) {
-  const { doc } = await discover();
+async function token(params, target) {
+  const { doc } = await discover(target);
   const res = await fetch(doc.token_endpoint, {
-    method: 'POST', headers: { Authorization: basic(true) },
-    body: new URLSearchParams({ ...params, resource }), signal: AbortSignal.timeout(7000), redirect: 'error',
+    method: 'POST', headers: { Authorization: basic(true, target) },
+    body: new URLSearchParams({ ...params, resource: target.resource }), signal: AbortSignal.timeout(7000), redirect: 'error',
   });
   const data = await res.json();
   if (!res.ok) fail(502, 'Token endpoint: HTTP ' + res.status + ' (' + (data.error ?? 'unknown error') + ')');
   return data;
 }
 
-async function verify(jwt, audience, extra = {}) {
-  const { jwks } = await discover();
+async function verify(jwt, audience, target, extra = {}) {
+  const { jwks } = await discover(target);
   try {
-    return (await jwtVerify(jwt, jwks, { issuer, audience, algorithms: ['ES256'], clockTolerance: 5, ...extra })).payload;
+    return (await jwtVerify(jwt, jwks, { issuer: target.issuer, audience, algorithms: ['ES256'], clockTolerance: 5, ...extra })).payload;
   } catch {
     fail(401, 'JWT validation failed');
   }
 }
 
-async function verifyAccess(jwt) {
-  const value = await verify(jwt, resource, { typ: 'at+jwt', requiredClaims: ['sub', 'sid', 'exp'] });
+async function verifyAccess(jwt, target) {
+  const value = await verify(jwt, target.resource, target, { typ: 'at+jwt', requiredClaims: ['sub', 'sid', 'exp'] });
   if (value.claims === undefined) value.claims = [];
   if (!validString(value.sub) || !validString(value.sid) || !Array.isArray(value.claims) || !value.claims.every(validString))
     fail(401, 'Invalid access-token claims');
@@ -143,10 +277,12 @@ function sessionView(session) {
 async function refresh(session, key) {
   if (session.refreshing) return session.refreshing;
   if (!session.refresh) fail(400, 'No refresh token; sign in again');
+  const target = targets.get(session.targetId);
+  if (!target) fail(401, 'Refresh failed; sign in again');
   session.refreshing = (async () => {
     try {
-      const data = await token({ grant_type: 'refresh_token', refresh_token: session.refresh });
-      const access = await verifyAccess(data.access_token);
+      const data = await token({ grant_type: 'refresh_token', refresh_token: session.refresh }, target);
+      const access = await verifyAccess(data.access_token, target);
       if (!validString(data.refresh_token) || access.sub !== session.access.sub || access.sid !== session.access.sid ||
           sessions.get(key) !== session) fail(401, 'Refresh did not preserve this session');
       Object.assign(session, { access, bearer: data.access_token, refresh: data.refresh_token, claimsUpdated: false });
@@ -158,7 +294,6 @@ async function refresh(session, key) {
   return session.refreshing;
 }
 
-const host = new URL(origin).host;
 async function handle(request, response) {
   try {
     if (request.headers.host !== host) fail(400, 'Use ' + origin);
@@ -173,20 +308,45 @@ async function handle(request, response) {
     if (pathname.startsWith('/api/') && request.headers['sec-fetch-site'] === 'cross-site')
       fail(403, 'Open the dashboard directly');
 
+    if (method === 'GET' && pathname === '/') {
+      if (!active && targets.size === 1) {
+        const only = [...targets.values()][0];
+        active = only;
+        brokerFor(only);
+      }
+      if (active) return send(response, 200, dashboardHtml, 'text/html; charset=utf-8');
+      return send(response, 200, Buffer.from(renderChooser()), 'text/html; charset=utf-8');
+    }
     if (method === 'GET' && assets.has(pathname)) {
       const [data, type] = assets.get(pathname);
       return send(response, 200, data, type);
     }
+    if (method === 'POST' && pathname === '/select') {
+      let body = '';
+      for await (const chunk of request) {
+        body += chunk;
+        if (body.length > 2048) fail(413, 'Request is too large');
+      }
+      selectTarget(new URLSearchParams(body).get('target'));
+      cookie(response);
+      return redirect(response, '/');
+    }
+    if (method === 'POST' && pathname === '/switch') {
+      clearTarget();
+      cookie(response);
+      return redirect(response, '/');
+    }
     if (method === 'POST' && pathname === '/login') {
-      basic(true);
-      const { doc } = await discover();
+      const target = current();
+      basic(true, target);
+      const { doc } = await discover(target);
       const state = random(), nonce = random(), verifier = random(), browser = key ?? random();
-      pending.set(state, { nonce, verifier, browser, until: Date.now() + 300_000 });
+      pending.set(state, { nonce, verifier, browser, until: Date.now() + 300_000, target: target.id });
       cookie(response, browser, session ? Math.ceil((session.until - Date.now()) / 1000) : 300);
       const authorization = new URL(doc.authorization_endpoint);
       const params = {
-        response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
-        scope: 'openid profile email offline_access', state, nonce, resource,
+        response_type: 'code', client_id: target.clientId, redirect_uri: target.redirectUri,
+        scope: 'openid profile email offline_access', state, nonce, resource: target.resource,
         prompt: searchParams.get('reauth') === '1' ? 'login consent' : 'consent',
         code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url'),
       };
@@ -198,25 +358,29 @@ async function handle(request, response) {
       const flow = pending.get(state);
       if (!key || !flow || flow.browser !== key || flow.until <= Date.now()) fail(400, 'Missing or expired login state; start sign-in again');
       pending.delete(state);
+      const target = targets.get(flow.target);
+      if (!target) fail(400, 'Unknown IdP server for this sign-in; start sign-in again');
+      if (!active || active.id !== target.id) fail(400, 'The selected IdP server changed during sign-in; start sign-in again');
       if (searchParams.has('error')) fail(400, 'Authorization declined: ' + searchParams.get('error'));
-      if (searchParams.get('iss') !== issuer || !searchParams.get('code')) fail(400, 'Unexpected authorization response');
-      const data = await token({ grant_type: 'authorization_code', code: searchParams.get('code'), redirect_uri: redirectUri, code_verifier: flow.verifier });
-      const identity = await verify(data.id_token, clientId, { maxTokenAge: '5 min', requiredClaims: ['exp', 'iat', 'sub', 'nonce'] });
-      const access = await verifyAccess(data.access_token);
+      if (searchParams.get('iss') !== target.issuer || !searchParams.get('code')) fail(400, 'Unexpected authorization response');
+      const data = await token({ grant_type: 'authorization_code', code: searchParams.get('code'), redirect_uri: target.redirectUri, code_verifier: flow.verifier }, target);
+      const identity = await verify(data.id_token, target.clientId, target, { maxTokenAge: '5 min', requiredClaims: ['exp', 'iat', 'sub', 'nonce'] });
+      const access = await verifyAccess(data.access_token, target);
       if (identity.nonce !== flow.nonce || identity.sub !== access.sub ||
-          ((Array.isArray(identity.aud) && identity.aud.length > 1 || identity.azp !== undefined) && identity.azp !== clientId))
+          ((Array.isArray(identity.aud) && identity.aud.length > 1 || identity.azp !== undefined) && identity.azp !== target.clientId))
         fail(401, 'ID token does not match this login');
       if (sessions.has(key) || !session) {
         const id = random();
         sessions.delete(key);
-        sessions.set(id, { identity, access, bearer: data.access_token, refresh: data.refresh_token, idToken: data.id_token, until: Date.now() + lifetime });
+        sessions.set(id, { identity, access, bearer: data.access_token, refresh: data.refresh_token, idToken: data.id_token, until: Date.now() + lifetime, targetId: target.id });
         cookie(response, id, lifetime / 1000);
         return redirect(response, '/');
       }
       fail(401, 'The local session ended during sign-in');
     }
     if (method === 'POST' && pathname === '/logout') {
-      const { doc } = await discover();
+      const target = current();
+      const { doc } = await discover(target);
       // The IdP may auto-confirm logout when id_token_hint is present (its
       // 'all-apps' mode), so read the session's id_token before clearing it.
       const idToken = session?.idToken;
@@ -224,14 +388,14 @@ async function handle(request, response) {
       for (const [state, flow] of pending) if (flow.browser === key) pending.delete(state);
       cookie(response);
       const end = new URL(doc.end_session_endpoint);
-      end.searchParams.set('client_id', clientId);
+      end.searchParams.set('client_id', target.clientId);
       // Lets the IdP verify the requester and (in all-apps mode) skip the
       // confirmation page. An expired id_token is still accepted by the
       // provider for logout (it validates signature/audience, not exp).
       if (idToken) end.searchParams.set('id_token_hint', idToken);
       // Registered on the client in the IdP admin console; without it the IdP
       // falls back to its own end-session success page.
-      if (postLogoutRedirect) end.searchParams.set('post_logout_redirect_uri', postLogoutRedirect);
+      if (target.postLogoutRedirect) end.searchParams.set('post_logout_redirect_uri', target.postLogoutRedirect);
       return redirect(response, end);
     }
     if (method === 'POST' && pathname === '/backchannel-logout') {
@@ -242,7 +406,18 @@ async function handle(request, response) {
       }
       if (!request.headers['content-type']?.toLowerCase().startsWith('application/x-www-form-urlencoded'))
         fail(400, 'Expected a form-encoded logout token');
-      const logout = await verify(new URLSearchParams(body).get('logout_token'), clientId, {
+      const logoutToken = new URLSearchParams(body).get('logout_token');
+      let unverified;
+      try {
+        const parts = String(logoutToken).split('.');
+        if (parts.length !== 3) throw new Error('malformed');
+        unverified = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      } catch { fail(400, 'Invalid logout token'); }
+      // Back-channel POSTs carry no browser session; the token's iss selects
+      // the IdP that sent it, so either configured target can deliver.
+      const target = targetsByIssuer.get(unverified?.iss) ?? (!unverified?.iss ? active : undefined);
+      if (!target) fail(400, 'Invalid logout token');
+      const logout = await verify(logoutToken, target.clientId, target, {
         maxTokenAge: '2 min', requiredClaims: ['iat', 'exp', 'jti', 'sid', 'events'],
       }).catch(() => fail(400, 'Invalid logout token'));
       const event = logout.events?.['http://schemas.openid.net/event/backchannel-logout'];
@@ -256,21 +431,33 @@ async function handle(request, response) {
     }
 
     if (method === 'GET' && pathname === '/api/status') {
+      if (!active) return send(response, 200, {
+        target: null, targets: [...targets.values()].map(publicTarget), session: null,
+      });
+      const target = active;
       let idp;
-      try { idp = { ok: true, metadata: (await discover()).doc }; }
+      try { idp = { ok: true, metadata: (await discover(target)).doc }; }
       catch (error) { idp = { ok: false, error: error.message }; }
-      return send(response, 200, { issuer, clientId, namespace, resource, redirectUri, idp, required,
-        session: sessionView(session), broker: broker.status(), catalog });
+      return send(response, 200, {
+        target: publicTarget(target), targets: [...targets.values()].map(publicTarget),
+        issuer: target.issuer, clientId: target.clientId, namespace: target.namespace,
+        resource: target.resource, redirectUri: target.redirectUri, idp, required: target.required,
+        session: sessionView(session), broker: brokerFor(target).status(), catalog,
+      });
     }
     if (method === 'GET' && pathname === '/api/jwks') {
-      const { doc } = await discover();
+      const target = current();
+      const { doc } = await discover(target);
       return await relay(response, doc.jwks_uri);
     }
     if (method === 'POST' && pathname === '/api/broker/publish') {
+      const target = current();
+      const broker = brokerFor(target);
       await broker.publish();
       return send(response, 200, broker.status());
     }
     if (pathname.startsWith('/api/service/')) {
+      const target = current();
       const route = pathname.slice('/api/service/'.length);
       const role = /^roles\/[a-zA-Z0-9_-]{1,128}$/;
       const assign = /^roles\/[a-zA-Z0-9_-]{1,128}\/assign$/;
@@ -281,16 +468,16 @@ async function handle(request, response) {
         method === 'PATCH' && role.test(route) ||
         method === 'DELETE' && (role.test(route) || unassign.test(route));
       if (!allowed) fail(404, 'Unknown service endpoint');
-      const target = new URL(issuer + '/api/svc/me/' + route);
+      const targetUrl = new URL(target.issuer + '/api/svc/me/' + route);
       if (method === 'GET' && route === 'users') {
         for (const [name, max] of [['page', 100000], ['pageSize', 100]]) {
           if (!searchParams.has(name)) continue;
           const number = Number(searchParams.get(name));
           if (!Number.isInteger(number) || number < 1 || number > max) fail(400, 'Invalid ' + name);
-          target.searchParams.set(name, String(number));
+          targetUrl.searchParams.set(name, String(number));
         }
       }
-      const headers = { Authorization: basic() };
+      const headers = { Authorization: basic(false, target) };
       const options = { method, headers };
       if (method === 'POST' || method === 'PATCH') {
         headers['Content-Type'] = 'application/json';
@@ -298,22 +485,23 @@ async function handle(request, response) {
           assign.test(route) ? ['userIds', 'reason'] : ['name', 'claimKeys', 'description'];
         options.body = JSON.stringify(await readServiceBody(request, fields));
       }
-      return await relay(response, target, options);
+      return await relay(response, targetUrl, options);
     }
     if ((method === 'POST' && pathname === '/api/refresh') ||
         (method === 'GET' && ['/api/userinfo', '/api/protected'].includes(pathname))) {
+      const target = current();
       if (!session) fail(401, 'Sign in first');
       if (pathname === '/api/refresh') {
         await refresh(session, key);
         return send(response, 200, sessionView(session));
       }
-      const access = await verifyAccess(session.bearer);
+      const access = await verifyAccess(session.bearer, target);
       if (pathname === '/api/userinfo') {
-        const { doc } = await discover();
+        const { doc } = await discover(target);
         return await relay(response, doc.userinfo_endpoint, { headers: { Authorization: 'Bearer ' + session.bearer } }, access.sub);
       }
-      if (!hasClaim(access.claims, required)) return send(response, 403, { error: 'insufficient_claims', required });
-      return send(response, 200, { allowed: true, required, subject: access.sub });
+      if (!hasClaim(access.claims, target.required)) return send(response, 403, { error: 'insufficient_claims', required: target.required });
+      return send(response, 200, { allowed: true, required: target.required, subject: access.sub });
     }
     fail(404, 'Endpoint not found');
   } catch (error) {
@@ -359,5 +547,6 @@ for (const address of ['127.0.0.1', '::1']) {
     console.error('Could not listen on ' + address + ':' + port + ' (' + error.code + ')');
     process.exit(1);
   });
-  listener.listen(port, address, () => console.log('IdP test client: ' + origin + ' (' + address + ')'));
+  listener.listen(port, address, () => console.log('IdP test client: ' + origin + ' (' + address + ')' +
+    ' · IdP targets: ' + ([...targets.values()].map(entry => entry.id + '=' + entry.issuer).join(', ') || 'none')));
 }

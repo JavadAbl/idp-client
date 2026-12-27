@@ -6,8 +6,14 @@ const roleSelect = byId('role-select');
 const roleForm = byId('save-role');
 
 function status(data) {
-  const { idp, session, broker, clientId, namespace, required } = data;
-  byId('connection').textContent = (idp.ok ? 'IdP connected' : 'IdP unavailable') + ' · ' + clientId + ' · ' + namespace;
+  if (!data.target) {
+    byId('connection').textContent = 'No IdP server selected. Reload the page to choose one.';
+    byId('connection').dataset.ok = 'false';
+    return;
+  }
+  const { idp, session, broker, clientId, namespace, required, target } = data;
+  byId('connection').textContent = (idp.ok ? 'IdP connected' : 'IdP unavailable') + ' · ' + target.label +
+    ' (' + target.issuer + ') · ' + clientId + ' · ' + namespace;
   byId('connection').dataset.ok = idp.ok;
   byId('claim').textContent = required;
   byId('identity').textContent = session

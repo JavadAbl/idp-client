@@ -31,8 +31,10 @@ dashboard; use **Switch IdP server** to change later.
   independently of SSO via the loopback backend. **Create user** creates a local
   namespace member. Trusted-client actions can replace a user's direct grants
   within this namespace, change a local user's password, and enable or disable
-  that namespace membership. **Role management** creates, edits, deletes,
-  assigns, and unassigns roles. Writes return 403 until an IdP admin marks this
+  that namespace membership. Open `/users` for the dedicated user table, search,
+  create-user form, and per-namespace enable/disable controls. **Role
+  management** creates, edits, deletes, assigns, and unassigns roles. Writes
+  return 403 until an IdP admin marks this
   registration trusted; reads remain available. Password changes for AD users
   are managed by AD.
 - **IdP documentation:** the running local IdP serves its current integration

@@ -143,9 +143,11 @@ function escapeHtml(value) {
 
 const assets = new Map(await Promise.all([
   ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
+  ['/users.js', 'users.js', 'text/javascript; charset=utf-8'],
   ['/style.css', 'style.css', 'text/css; charset=utf-8'],
 ].map(async ([route, file, type]) => [route, [await readFile(new URL(file, import.meta.url)), type]])));
 const dashboardHtml = await readFile(new URL('index.html', import.meta.url));
+const usersHtml = await readFile(new URL('users.html', import.meta.url));
 const chooserTemplate = await readFile(new URL('chooser.html', import.meta.url), 'utf8');
 
 function renderChooser() {
@@ -317,6 +319,15 @@ async function handle(request, response) {
       if (active) return send(response, 200, dashboardHtml, 'text/html; charset=utf-8');
       return send(response, 200, Buffer.from(renderChooser()), 'text/html; charset=utf-8');
     }
+    if (method === 'GET' && pathname === '/users') {
+      if (!active && targets.size === 1) {
+        const only = [...targets.values()][0];
+        active = only;
+        brokerFor(only);
+      }
+      if (!active) return redirect(response, '/');
+      return send(response, 200, usersHtml, 'text/html; charset=utf-8');
+    }
     if (method === 'GET' && assets.has(pathname)) {
       const [data, type] = assets.get(pathname);
       return send(response, 200, data, type);
@@ -482,6 +493,7 @@ async function handle(request, response) {
           if (!Number.isInteger(number) || number < 1 || number > max) fail(400, 'Invalid ' + name);
           targetUrl.searchParams.set(name, String(number));
         }
+        if (searchParams.has('search')) targetUrl.searchParams.set('search', searchParams.get('search'));
       }
       const headers = { Authorization: basic(false, target) };
       const options = { method, headers };

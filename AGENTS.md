@@ -3,9 +3,11 @@
 ## Project
 
 This repository is a loopback-only Node.js 24 IdP integration client with a
-small browser dashboard. `server.mjs` implements the local backend and proxies
-IdP service requests; `app.js` and `index.html` implement the dashboard;
-`broker.mjs` handles RabbitMQ; `e2e-test.mjs` exercises the full integration.
+browser dashboard and a dedicated `/users` management page. `server.mjs`
+implements the local backend and proxies IdP service requests; `app.js` and
+`index.html` implement the dashboard; `users.js` and `users.html` implement the
+user page; `broker.mjs` handles RabbitMQ; `e2e-test.mjs` exercises the full
+integration.
 
 ## IdP contract
 

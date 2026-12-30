@@ -139,7 +139,8 @@ async function admin(method, path, body) {
 
 async function getClientRow() {
   const list = await admin('GET', '/api/Clients');
-  return list.data.find((c) => c.clientId === CLIENT_ID);
+  const rows = Array.isArray(list.data) ? list.data : Array.isArray(list.data?.items) ? list.data.items : [];
+  return rows.find((c) => c.clientId === CLIENT_ID);
 }
 
 // ── OIDC login through the client (browser-like, manual redirects) ──────────
@@ -246,7 +247,10 @@ try {
 
   // ── 1. Dashboard assets & guards ─────────────────────────────────────────
   section('1. Dashboard assets, headers & guards');
-  for (const [path, type] of [['/', 'text/html'], ['/app.js', 'text/javascript'], ['/style.css', 'text/css']]) {
+  for (const [path, type] of [
+    ['/', 'text/html'], ['/app.js', 'text/javascript'], ['/style.css', 'text/css'],
+    ['/users', 'text/html'], ['/users.js', 'text/javascript'],
+  ]) {
     const r = await fetch(CLIENT + path);
     ok(`GET ${path} 200 (${type})`, r.status === 200 && (r.headers.get('content-type') ?? '').includes(type));
     ok(`  ${path} security headers`, r.headers.get('x-content-type-options') === 'nosniff' &&
@@ -256,6 +260,12 @@ try {
   ok('dashboard markup has sign-in / protected / service / broker sections',
     html.includes('Sign in') && html.includes('Sign out') && html.includes('Test protected route') &&
     html.includes('Create user') && html.includes('Publish demo catalog'));
+  const usersHtml = await (await fetch(CLIENT + '/users')).text();
+  ok('users page has create form, user table, search, and pagination',
+    usersHtml.includes('id="create-user"') && usersHtml.includes('id="users-body"') &&
+    usersHtml.includes('id="user-search"') && usersHtml.includes('id="next-page"') &&
+    usersHtml.includes('button type="submit" class="primary"'));
+  ok('dashboard links to namespace user management', html.includes('href="/users"'));
 
   const badHost = await rawRequest('GET', CLIENT + '/api/status', { host: 'evil.example' });
   ok('wrong Host header → 400', badHost.status === 400, String(badHost.status));
@@ -284,12 +294,21 @@ try {
 
   // ── 3. Service API (Basic auth, loopback) ────────────────────────────────
   section('3. Service API reads');
-  r = await fetch(CLIENT + '/api/service/catalog');
-  const catalog = await json(r);
+  const catalogPublish = await fetch(CLIENT + '/api/broker/publish', {
+    method: 'POST', headers: { origin: CLIENT },
+  });
+  ok('publish demo catalog before role tests', catalogPublish.status === 200, String(catalogPublish.status));
+  let catalog;
+  const catalogReady = await waitFor(async () => {
+    r = await fetch(CLIENT + '/api/service/catalog');
+    catalog = await json(r);
+    return r.status === 200 && catalog?.items?.some((e) => e.key === REQUIRED_CLAIM);
+  });
   ok('GET /api/service/catalog 200 and contains demo.read',
-    r.status === 200 && catalog?.entries?.some((e) => e.key === REQUIRED_CLAIM), `count=${catalog?.count}`);
+    catalogReady, `count=${catalog?.totalCount}`);
   r = await fetch(CLIENT + '/api/service/roles');
-  ok('GET /api/service/roles 200 (array)', r.status === 200 && Array.isArray(await json(r)));
+  const rolesPage = await json(r);
+  ok('GET /api/service/roles paginated', r.status === 200 && Array.isArray(rolesPage?.items) && typeof rolesPage.totalCount === 'number');
   r = await fetch(CLIENT + '/api/service/users?page=1&pageSize=5');
   const usersPage = await json(r);
   ok('GET /api/service/users paginated', r.status === 200 && Array.isArray(usersPage?.items) && typeof usersPage.totalCount === 'number');
@@ -319,6 +338,40 @@ try {
   ok('created user is local, active, member of testclient',
     createdUser.source === 'local' && createdUser.status === 'active' &&
     Array.isArray(createdUser.namespaces) && createdUser.namespaces.includes(NAMESPACE));
+
+  r = await fetch(CLIENT + '/api/service/users?page=1&pageSize=5&search=' + encodeURIComponent(username));
+  const searchedUsers = await json(r);
+  ok('GET /api/service/users forwards search',
+    r.status === 200 && searchedUsers?.items?.some((item) => item.id === userId));
+
+  let enabledStatus;
+  try {
+    const disable = await fetch(CLIENT + '/api/service/users/' + userId + '/status', {
+      method: 'PATCH', headers: { origin: CLIENT, 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'disabled' }),
+    });
+    const disabled = await json(disable);
+    ok('disable user in this namespace', disable.status === 200 && disabled?.status === 'disabled', String(disable.status));
+
+    r = await fetch(CLIENT + '/api/service/users?page=1&pageSize=5&search=' + encodeURIComponent(username));
+    const disabledPage = await json(r);
+    const disabledRow = disabledPage?.items?.find((item) => item.id === userId);
+    ok('disabled user appears in search with disabled effective access',
+      r.status === 200 && disabledRow?.namespaceStatus === 'disabled' && disabledRow?.effectiveStatus === 'disabled');
+  } finally {
+    const enable = await fetch(CLIENT + '/api/service/users/' + userId + '/status', {
+      method: 'PATCH', headers: { origin: CLIENT, 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'active' }),
+    });
+    enabledStatus = await json(enable);
+    ok('re-enable user in this namespace', enable.status === 200 && enabledStatus?.status === 'active', String(enable.status));
+  }
+
+  r = await fetch(CLIENT + '/api/service/users?page=1&pageSize=5&search=' + encodeURIComponent(username));
+  const enabledPage = await json(r);
+  const enabledRow = enabledPage?.items?.find((item) => item.id === userId);
+  ok('enabled user appears in search with active effective access',
+    r.status === 200 && enabledRow?.namespaceStatus === 'active' && enabledRow?.effectiveStatus === 'active');
 
   const dupUser = await fetch(CLIENT + '/api/service/users', {
     method: 'POST', headers: { origin: CLIENT, 'content-type': 'application/json' },
@@ -406,14 +459,14 @@ try {
   // ── 6. SSO login through the client ──────────────────────────────────────
   section('6. OIDC SSO login through the client');
   const jar = newJar();
-  const login = await ssoLogin(jar, username, password);
+  const login = await ssoLogin(jar, createdUser.username, password);
   must(!login.error, 'client /login → IdP → interaction → /callback completes', JSON.stringify(login));
   ok('callback redirects back to dashboard', login.finalLocation === '/');
 
   r = await request(jar, 'GET', CLIENT + '/api/status');
   const loggedIn = await json(r);
   ok('status shows signed-in session', r.status === 200 && loggedIn?.session &&
-    loggedIn.session.identity.preferred_username === username, JSON.stringify(loggedIn?.session?.identity));
+    loggedIn.session.identity.preferred_username === createdUser.username, JSON.stringify(loggedIn?.session?.identity));
   ok('session has audience + expiry + refresh available',
     loggedIn.session.audience === IDP + '/rs/' + NAMESPACE && !!loggedIn.session.expiresAt && loggedIn.session.refreshAvailable === true);
 
@@ -425,7 +478,7 @@ try {
   const ui = await json(r);
   ok('GET /api/userinfo 200 with matching sub', r.status === 200 && ui?.sub === userId, `sub=${ui?.sub}`);
   ok('UserInfo returns profile claims (username/name/email)',
-    ui?.preferred_username === username && ui?.name === 'E2E User' && ui?.email === username + '@example.test');
+    ui?.preferred_username === createdUser.username && ui?.name === 'E2E User' && ui?.email === username + '@example.test');
 
   r = await request(jar, 'GET', CLIENT + '/api/protected');
   ok('protected with no grant → 403 insufficient_claims', r.status === 403 && (await json(r))?.error === 'insufficient_claims', String(r.status));
@@ -470,7 +523,7 @@ try {
   ok('status still shows broker connected + catalog entry intact',
     afterPub.broker.connected && afterPub.catalog.some((c) => c.claim === 'demo/read'));
   r = await request(jar, 'GET', CLIENT + '/api/service/catalog');
-  ok('read catalog after publish → demo.read approved', r.status === 200 && (await json(r)).entries.some((e) => e.key === REQUIRED_CLAIM));
+  ok('read catalog after publish → demo.read approved', r.status === 200 && (await json(r)).items.some((e) => e.key === REQUIRED_CLAIM));
 
   // ── 9. Back-channel logout ───────────────────────────────────────────────
   section('9. Back-channel logout & broker session revoke');
@@ -517,7 +570,7 @@ try {
   // ── 10. Re-login after revocation: must require credentials again ────────
   section('10. Re-login after revocation & logout');
   const jar2 = newJar();
-  const relogin = await ssoLogin(jar2, username, password);
+  const relogin = await ssoLogin(jar2, createdUser.username, password);
   must(!relogin.error, 're-login after revoke succeeds with credentials');
   const s2 = await json(await request(jar2, 'GET', CLIENT + '/api/status'));
   ok('re-logged-in session has claim immediately (role/direct grant)', s2.session?.claims?.includes(REQUIRED_CLAIM),
@@ -607,7 +660,7 @@ try {
   must(choiceModeSet.status === 200 && choiceModeSet.data?.mode === 'choice', 'admin can set logout mode to choice', String(choiceModeSet.status));
   try {
     const jar3 = newJar();
-    const login3 = await ssoLogin(jar3, username, password);
+    const login3 = await ssoLogin(jar3, createdUser.username, password);
     must(!login3.error, 'login for cancel-path test succeeds');
     r = await request(jar3, 'POST', CLIENT + '/logout', { headers: { origin: CLIENT } });
     const cancelEndUrl = r.headers.get('location');
@@ -652,7 +705,7 @@ try {
   must(logoutModeSet.status === 200 && logoutModeSet.data?.mode === 'all-apps', 'admin can set logout mode to all-apps', String(logoutModeSet.status));
   try {
     const jar4 = newJar();
-    const login4 = await ssoLogin(jar4, username, password);
+    const login4 = await ssoLogin(jar4, createdUser.username, password);
     must(!login4.error, 'login for all-apps logout test succeeds');
     r = await request(jar4, 'POST', CLIENT + '/logout', { headers: { origin: CLIENT } });
     const allEndUrl = r.headers.get('location');
@@ -706,7 +759,7 @@ try {
     });
     ok('untrusted POST user → 403', r.status === 403, String(r.status));
     r = await fetch(CLIENT + '/api/service/catalog');
-    ok('reads still work for untrusted client', r.status === 200 && (await json(r)).count >= 1);
+    ok('reads still work for untrusted client', r.status === 200 && (await json(r)).totalCount >= 1);
   } finally {
     await admin('PATCH', `/api/Clients/${adminClientRow.id}`, { trusted: originalClient.trusted });
   }
@@ -714,7 +767,7 @@ try {
 } catch (error) {
   ok('aborted: ' + error.message, false);
 } finally {
-  // cleanup: restore client config, delete test role, remove direct grant
+  // cleanup: restore client config, delete test role, remove direct grant, disable test user
   try {
     if (adminToken && adminClientRow) {
       await admin('PATCH', `/api/Clients/${adminClientRow.id}`, {
@@ -724,6 +777,10 @@ try {
     }
     if (adminToken && createdRole && roleId) await admin('DELETE', `/api/service/roles/${roleId}`).catch(() => {});
     if (adminToken && userId) await admin('DELETE', `/api/users/${userId}/claims/${REQUIRED_CLAIM}`).catch(() => {});
+    if (userId) await fetch(CLIENT + '/api/service/users/' + userId + '/status', {
+      method: 'PATCH', headers: { origin: CLIENT, 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'disabled' }),
+    }).catch(() => {});
   } catch {}
 }
 

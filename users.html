@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Namespace Users | IdP Test Client</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/users.js" type="module"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">IDP SERVICE API · USER MANAGEMENT</p>
+      <h1>Namespace users</h1>
+      <p id="connection" role="status">Connecting to the selected IdP…</p>
+      <p class="docs-links"><a id="skills-docs" href="http://localhost:3000/api/skills" target="_blank" rel="noopener">IdP integration skills</a> · <a id="service-docs" href="http://localhost:3000/docs" target="_blank" rel="noopener">Service API reference</a></p>
+      <div class="actions">
+        <a class="button-link" href="/">Dashboard</a>
+        <form method="post" action="/switch"><button type="submit">Switch IdP server</button></form>
+      </div>
+    </header>
+
+    <div class="users-layout">
+      <section aria-labelledby="create-heading">
+        <h2 id="create-heading">Create a local user <small>TRUSTED CLIENT ONLY</small></h2>
+        <p>The user is created in this client’s namespace. The IdP returns HTTP 403 if this client is not trusted.</p>
+        <form id="create-user" class="management" method="post">
+          <label>Username <input name="username" required minlength="3" maxlength="100" autocomplete="off"></label>
+          <label>Initial password <input name="password" type="password" required minlength="10" maxlength="128" autocomplete="new-password"></label>
+          <label>Display name (optional) <input name="displayName" maxlength="200"></label>
+          <label>Email (optional) <input name="email" type="email" maxlength="254"></label>
+          <div class="actions"><button type="submit" class="primary">Create user</button></div>
+        </form>
+      </section>
+
+      <section aria-labelledby="directory-heading">
+        <h2 id="directory-heading">Users</h2>
+        <p>Enable or disable access for this namespace. The account’s global or directory status can still prevent sign-in.</p>
+        <div class="users-toolbar">
+          <form id="user-search">
+            <label for="search">Search</label>
+            <input id="search" name="search" type="search" maxlength="200" placeholder="Username, name, or email">
+            <button type="submit">Search</button>
+          </form>
+          <div class="actions">
+            <label for="page-size">Per page</label>
+            <select id="page-size">
+              <option value="10">10</option>
+              <option value="25" selected>25</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+            <button id="reload-users" type="button">Refresh</button>
+          </div>
+        </div>
+        <p id="users-message" role="status" aria-live="polite">Loading users…</p>
+        <div class="users-table-wrap">
+          <table class="users-table">
+            <caption>Users in this client’s IdP namespace</caption>
+            <thead>
+              <tr>
+                <th scope="col">Username</th>
+                <th scope="col">Name</th>
+                <th scope="col">Email</th>
+                <th scope="col">Source</th>
+                <th scope="col">Account</th>
+                <th scope="col">Directory</th>
+                <th scope="col">Namespace</th>
+                <th scope="col">Effective</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody id="users-body"></tbody>
+          </table>
+        </div>
+        <div class="users-pagination">
+          <button id="previous-page" type="button" disabled>Previous</button>
+          <p id="page-label">Page 1</p>
+          <button id="next-page" type="button" disabled>Next</button>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

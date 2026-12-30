@@ -26,6 +26,8 @@ section { border: 1px solid #33415a; background: #182131; border-radius: 14px; p
 button, input, select, textarea { font: inherit; font-size: .86rem; min-height: 38px; border-radius: 7px; }
 button { background: #253650; color: #edf5ff; border: 1px solid #455d80; padding: 6px 12px; cursor: pointer; }
 button:hover:not(:disabled) { background: #344a6a; }
+a.button-link { display: inline-flex; align-items: center; min-height: 38px; padding: 6px 12px; border: 1px solid #455d80; border-radius: 7px; background: #253650; color: #edf5ff; text-decoration: none; font-size: .86rem; }
+a.button-link:hover { background: #344a6a; }
 button.primary { background: #8de2cc; color: #102820; border-color: transparent; font-weight: 700; }
 button.primary:hover { background: #b5f7e7; }
 button:disabled { opacity: .48; cursor: default; }
@@ -38,6 +40,23 @@ input { width: 76px; }
 .management textarea { resize: vertical; }
 .management .actions { margin-top: 0; }
 .assignment { border-top: 1px solid #33415a; padding-top: 14px; }
+.users-layout { display: grid; gap: 16px; }
+.users-toolbar, .users-pagination { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.users-toolbar form { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.users-toolbar input { width: min(320px, 60vw); }
+.users-toolbar select { min-width: 90px; }
+.users-table-wrap { overflow-x: auto; margin-top: 12px; }
+.users-table { width: 100%; min-width: 960px; border-collapse: collapse; }
+.users-table th, .users-table td { padding: 10px 8px; border-bottom: 1px solid #33415a; text-align: left; vertical-align: middle; }
+.users-table th { color: #aebdd2; font-size: .76rem; font-weight: 600; }
+.users-table td { font-size: .84rem; }
+.status-pill { display: inline-block; padding: 2px 8px; border-radius: 12px; background: #263248; white-space: nowrap; }
+.status-pill[data-status="active"], .status-pill[data-status="enabled"] { background: #163e3a; color: #b6f7e7; }
+.status-pill[data-status="disabled"], .status-pill[data-status="inactive"] { background: #482d35; color: #ffd1d7; }
+#users-message[data-error="true"] { color: #ffb8bf; }
+#users-message[data-error="false"] { color: #b6f7e7; }
+.users-pagination { margin-top: 14px; }
+.users-pagination p { margin: 0; }
 .output { margin-top: 16px; }
 pre { padding: 14px; margin: 0; border-radius: 8px; background: #0e1420; color: #b5e8df; max-height: 32rem; overflow: auto; font-size: .8rem; }
 :focus-visible { outline: 2px solid #8de2cc; outline-offset: 3px; }

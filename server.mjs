@@ -369,10 +369,13 @@ async function handle(request, response) {
       if (identity.nonce !== flow.nonce || identity.sub !== access.sub ||
           ((Array.isArray(identity.aud) && identity.aud.length > 1 || identity.azp !== undefined) && identity.azp !== target.clientId))
         fail(401, 'ID token does not match this login');
+      const refreshGranted = typeof data.scope === 'string' && data.scope.split(/\s+/).includes('offline_access');
       if (sessions.has(key) || !session) {
         const id = random();
         sessions.delete(key);
-        sessions.set(id, { identity, access, bearer: data.access_token, refresh: data.refresh_token, idToken: data.id_token, until: Date.now() + lifetime, targetId: target.id });
+        sessions.set(id, { identity, access, bearer: data.access_token,
+          refresh: refreshGranted && validString(data.refresh_token) ? data.refresh_token : undefined,
+          idToken: data.id_token, until: Date.now() + lifetime, targetId: target.id });
         cookie(response, id, lifetime / 1000);
         return redirect(response, '/');
       }
@@ -462,10 +465,13 @@ async function handle(request, response) {
       const role = /^roles\/[a-zA-Z0-9_-]{1,128}$/;
       const assign = /^roles\/[a-zA-Z0-9_-]{1,128}\/assign$/;
       const unassign = /^roles\/[a-zA-Z0-9_-]{1,128}\/assign\/[a-zA-Z0-9_-]{1,128}$/;
+      const userClaims = /^users\/[a-zA-Z0-9_-]{1,128}\/claims$/;
+      const userPassword = /^users\/[a-zA-Z0-9_-]{1,128}\/password$/;
+      const userStatus = /^users\/[a-zA-Z0-9_-]{1,128}\/status$/;
       const allowed = method === 'GET' && (['users', 'roles', 'catalog'].includes(route) ||
           /^users\/[a-zA-Z0-9_-]{1,128}\/(claims|roles)$/.test(route)) ||
-        method === 'POST' && (['users', 'roles'].includes(route) || assign.test(route)) ||
-        method === 'PATCH' && role.test(route) ||
+        method === 'POST' && (['users', 'roles'].includes(route) || assign.test(route) || userClaims.test(route)) ||
+        method === 'PATCH' && (role.test(route) || userPassword.test(route) || userStatus.test(route)) ||
         method === 'DELETE' && (role.test(route) || unassign.test(route));
       if (!allowed) fail(404, 'Unknown service endpoint');
       const targetUrl = new URL(target.issuer + '/api/svc/me/' + route);
@@ -482,7 +488,10 @@ async function handle(request, response) {
       if (method === 'POST' || method === 'PATCH') {
         headers['Content-Type'] = 'application/json';
         const fields = route === 'users' ? ['username', 'password', 'email', 'displayName'] :
-          assign.test(route) ? ['userIds', 'reason'] : ['name', 'claimKeys', 'description'];
+          assign.test(route) ? ['userIds', 'reason'] :
+          userClaims.test(route) ? ['claims'] :
+          userPassword.test(route) ? ['password'] :
+          userStatus.test(route) ? ['status'] : ['name', 'claimKeys', 'description'];
         options.body = JSON.stringify(await readServiceBody(request, fields));
       }
       return await relay(response, targetUrl, options);

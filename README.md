@@ -29,9 +29,15 @@ dashboard; use **Switch IdP server** to change later.
 - **Service API:** list paginated users and namespace roles, read the catalog,
   and read one member's grants or roles. These actions exercise Basic auth
   independently of SSO via the loopback backend. **Create user** creates a local
-  namespace member. **Role management** creates, edits, deletes, assigns, and
-  unassigns roles. The IdP returns 403 for writes until an IdP admin marks this
-  registration trusted; reading remains available.
+  namespace member. Trusted-client actions can replace a user's direct grants
+  within this namespace, change a local user's password, and enable or disable
+  that namespace membership. **Role management** creates, edits, deletes,
+  assigns, and unassigns roles. Writes return 403 until an IdP admin marks this
+  registration trusted; reads remain available. Password changes for AD users
+  are managed by AD.
+- **IdP documentation:** the running local IdP serves its current integration
+  skills at `http://localhost:3000/api/skills` and the public Service API
+  reference at `http://localhost:3000/docs`.
 - **RabbitMQ:** configure `AMQP_URL`, `BROKER_KEY`, and `BROKER_IDP_KEY`.
   Use **Publish demo catalog** to declare `demo/read` and then read the catalog
   to confirm IdP acceptance. A broker confirmation only confirms delivery to

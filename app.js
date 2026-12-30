@@ -12,6 +12,8 @@ function status(data) {
     return;
   }
   const { idp, session, broker, clientId, namespace, required, target } = data;
+  byId('skills-docs').href = target.issuer + '/api/skills';
+  byId('service-docs').href = target.issuer + '/docs';
   byId('connection').textContent = (idp.ok ? 'IdP connected' : 'IdP unavailable') + ' · ' + target.label +
     ' (' + target.issuer + ') · ' + clientId + ' · ' + namespace;
   byId('connection').dataset.ok = idp.ok;
@@ -74,8 +76,18 @@ async function request(path, method = 'GET', payload) {
 function userOption(user) {
   const option = document.createElement('option');
   option.value = user.id;
-  option.label = user.displayName || user.username;
+  const membership = user.namespaceStatus ? ' · namespace ' + user.namespaceStatus : '';
+  option.label = (user.displayName || user.username) + membership;
   return option;
+}
+
+function selectedUserId() {
+  const id = byId('user-id').value.trim();
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) {
+    display('Enter a valid user ID or choose one from List users.');
+    return null;
+  }
+  return id;
 }
 
 function setRoles(next, selected = roleSelect.value) {
@@ -115,6 +127,41 @@ byId('create-user').addEventListener('submit', async event => {
     byId('user-id').value = result.data.id;
     byId('assign-role').elements.userId.value = result.data.id;
   }
+});
+
+byId('replace-claims').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (running) return;
+  const id = selectedUserId();
+  if (!id) return;
+  const form = event.currentTarget;
+  const fields = new FormData(form);
+  const claims = [...new Set(fields.get('claims').split(/[,\n]+/).map(value => value.trim()).filter(Boolean))];
+  const detail = claims.length ? `${claims.length} direct claim${claims.length === 1 ? '' : 's'}` : 'no direct claims';
+  if (!window.confirm(`Replace this user’s direct grants in this namespace with ${detail}? Role grants are unchanged; an empty list clears all direct grants.`)) return;
+  const result = await request('/api/service/users/' + encodeURIComponent(id) + '/claims', 'POST', { claims });
+  if (result?.ok) form.reset();
+});
+
+byId('change-password').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (running) return;
+  const id = selectedUserId();
+  if (!id) return;
+  const form = event.currentTarget;
+  const password = form.elements.password.value;
+  form.elements.password.value = '';
+  const result = await request('/api/service/users/' + encodeURIComponent(id) + '/password', 'PATCH', { password });
+  if (result?.ok) form.reset();
+});
+
+byId('namespace-status').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (running) return;
+  const id = selectedUserId();
+  if (!id) return;
+  const status = event.currentTarget.elements.status.value;
+  await request('/api/service/users/' + encodeURIComponent(id) + '/status', 'PATCH', { status });
 });
 
 roleForm.addEventListener('submit', async event => {
@@ -159,8 +206,8 @@ document.querySelectorAll('[data-route]').forEach(button => {
 });
 document.querySelectorAll('[data-user]').forEach(button => {
   button.addEventListener('click', () => {
-    const id = byId('user-id').value.trim();
-    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return display('Enter a valid user ID or choose one from List users.');
+    const id = selectedUserId();
+    if (!id) return;
     request('/api/service/users/' + encodeURIComponent(id) + '/' + button.dataset.user);
   });
 });

@@ -509,7 +509,7 @@ async function handle(request, response) {
       return await relay(response, targetUrl, options);
     }
     if ((method === 'POST' && pathname === '/api/refresh') ||
-        (method === 'GET' && ['/api/userinfo', '/api/protected'].includes(pathname))) {
+        (method === 'GET' && ['/api/access-token/payload', '/api/userinfo', '/api/protected'].includes(pathname))) {
       const target = current();
       if (!session) fail(401, 'Sign in first');
       if (pathname === '/api/refresh') {
@@ -517,6 +517,7 @@ async function handle(request, response) {
         return send(response, 200, sessionView(session));
       }
       const access = await verifyAccess(session.bearer, target);
+      if (pathname === '/api/access-token/payload') return send(response, 200, access);
       if (pathname === '/api/userinfo') {
         const { doc } = await discover(target);
         return await relay(response, doc.userinfo_endpoint, { headers: { Authorization: 'Bearer ' + session.bearer } }, access.sub);

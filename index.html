@@ -29,6 +29,7 @@
           <form method="post" action="/login?reauth=1"><button>Sign in as someone else</button></form>
           <form method="post" action="/logout"><button id="logout" disabled>Sign out</button></form>
           <button data-route="/api/userinfo">UserInfo</button>
+          <button id="access-token-payload" data-route="/api/access-token/payload" disabled>Show decoded access token payload</button>
           <button id="refresh" data-route="/api/refresh" data-method="POST" disabled>Refresh tokens</button>
         </div>
       </section>
@@ -111,18 +112,20 @@
       <section>
         <h2>RabbitMQ</h2>
         <p id="broker">Checking broker…</p>
-        <p>Publish the full demo claim catalog. This can retire earlier broker declarations for this namespace.</p>
+        <p>Publish the full demo catalog: demo read/create/update/delete and reports list/export. This can retire earlier broker declarations for this namespace.</p>
         <div class="actions">
           <button id="publish" data-route="/api/broker/publish" data-method="POST" disabled>Publish demo catalog</button>
           <button id="reload">Check status</button>
         </div>
       </section>
     </div>
-    <section class="output" aria-labelledby="response">
-      <h2 id="response">Response</h2>
-      <p id="result" role="status">Choose an action to see its HTTP status and response.</p>
-      <pre id="body" tabindex="0" hidden></pre>
-    </section>
   </main>
+  <dialog id="access-token-dialog" aria-labelledby="access-token-dialog-title">
+    <div class="dialog-heading">
+      <h2 id="access-token-dialog-title">Decoded access token payload</h2>
+      <form method="dialog"><button aria-label="Close dialog">Close</button></form>
+    </div>
+    <pre id="access-token-dialog-body" tabindex="0"></pre>
+  </dialog>
 </body>
 </html>

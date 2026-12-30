@@ -41,9 +41,10 @@ dashboard; use **Switch IdP server** to change later.
   skills at `http://localhost:3000/api/skills` and the public Service API
   reference at `http://localhost:3000/docs`.
 - **RabbitMQ:** configure `AMQP_URL`, `BROKER_KEY`, and `BROKER_IDP_KEY`.
-  Use **Publish demo catalog** to declare `demo/read` and then read the catalog
-  to confirm IdP acceptance. A broker confirmation only confirms delivery to
-  RabbitMQ. Catalog declarations replace this client's broker-managed entries;
+  Use **Publish demo catalog** to declare `demo/read`, `demo/create`,
+  `demo/update`, `demo/delete`, `reports/list`, and `reports/export`, then read
+  the catalog to confirm IdP acceptance. A broker confirmation only confirms
+  delivery to RabbitMQ. Catalog declarations replace this client's broker-managed entries;
   turn on `AUTO_PUBLISH_CATALOG=true` only if the demo declares your full catalog.
   The client then publishes on connect and hourly. Use one consumer per
   namespace for this local demo. Revoke a signed-in user's session at the IdP

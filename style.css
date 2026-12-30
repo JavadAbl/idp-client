@@ -57,7 +57,12 @@ input { width: 76px; }
 #users-message[data-error="false"] { color: #b6f7e7; }
 .users-pagination { margin-top: 14px; }
 .users-pagination p { margin: 0; }
-.output { margin-top: 16px; }
 pre { padding: 14px; margin: 0; border-radius: 8px; background: #0e1420; color: #b5e8df; max-height: 32rem; overflow: auto; font-size: .8rem; }
+dialog { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 20px; border: 1px solid #455d80; border-radius: 12px; background: #182131; color: #e8eef8; }
+dialog::backdrop { background: rgb(5 9 16 / 72%); }
+.dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.dialog-heading h2 { overflow-wrap: anywhere; }
+.dialog-heading form { margin: 0; }
+dialog pre { max-height: min(65vh, 32rem); }
 :focus-visible { outline: 2px solid #8de2cc; outline-offset: 3px; }
 @media (max-width: 750px) { .grid { grid-template-columns: 1fr; } main { padding: 26px 16px; } }

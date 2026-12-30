@@ -1,7 +1,14 @@
 import amqp from 'amqplib';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-export const catalog = [{ claim: 'demo/read', title: 'Read the IdP test client demo' }];
+export const catalog = [
+  { claim: 'demo/read', title: 'Read the IdP test client demo' },
+  { claim: 'demo/create', title: 'Create demo records' },
+  { claim: 'demo/update', title: 'Update demo records' },
+  { claim: 'demo/delete', title: 'Delete demo records' },
+  { claim: 'reports/list', title: 'List demo reports' },
+  { claim: 'reports/export', title: 'Export demo reports' },
+];
 const routes = ['iam.session.revoked', 'iam.user.claims.updated'];
 const sync = 'iam.claims.catalog.sync';
 // IdP-owned topic exchange on the shared broker (idp-broker skill).

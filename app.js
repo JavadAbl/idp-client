@@ -26,6 +26,7 @@ function status(data) {
     ? (session.claims.join(', ') || 'No grants on the current token') + (session.claimsUpdated ? ' · Grants changed; refresh your token.' : '')
     : 'Sign in to see your grants.';
   byId('refresh').disabled = !session?.refreshAvailable;
+  byId('access-token-payload').disabled = !session;
   byId('logout').disabled = !session;
   byId('publish').disabled = !broker.connected;
   byId('broker').textContent = broker.connected
@@ -42,9 +43,10 @@ async function updateStatus() {
 }
 
 function display(label, data) {
-  byId('result').textContent = label;
-  byId('body').hidden = data === undefined;
-  byId('body').textContent = data === undefined ? '' : JSON.stringify(data, null, 2);
+  const dialog = byId('access-token-dialog');
+  byId('access-token-dialog-title').textContent = label;
+  byId('access-token-dialog-body').textContent = data === undefined ? '' : JSON.stringify(data, null, 2);
+  if (!dialog.open) dialog.showModal();
 }
 
 async function request(path, method = 'GET', payload) {
@@ -57,6 +59,15 @@ async function request(path, method = 'GET', payload) {
       ...(payload === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
     });
     const data = response.status === 204 ? undefined : await response.json();
+    if (path === '/api/access-token/payload') {
+      display(
+        response.ok
+          ? 'Decoded access token payload · HTTP ' + response.status
+          : 'Access token payload request failed · HTTP ' + response.status,
+        data,
+      );
+      return { ok: response.ok, data };
+    }
     display(method + ' ' + path + ' → HTTP ' + response.status, data);
     if (path.startsWith('/api/service/users?') && Array.isArray(data.items)) {
       byId('user-options').replaceChildren(...data.items.map(userOption));
